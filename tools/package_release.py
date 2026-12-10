@@ -19,7 +19,10 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BOARDS = {"sram": "c128dcr-sram", "mmu-riser": "c128dcr-mmu-riser"}
+BOARDS = {
+    "sram": ("c128dcr/sram", "c128dcr-sram"),
+    "mmu-riser": ("mmu-riser", "c128-mmu-riser"),
+}
 
 # Per-board files, relative to c128dcr/<board>/, kept at the same relative path in the zip.
 BOARD_FILES = [
@@ -29,6 +32,8 @@ BOARD_FILES = [
     "fab/jlc-cpl.csv",
     "fab/macrofab-bom.csv",
     "fab/macrofab-cpl.csv",
+    "fab/pcbway-bom.csv",
+    "fab/pcbway-cpl.csv",
     "fab/{name}-schematic.pdf",
     "fab/{name}-fit-check-1to1.pdf",
     "fab/drc.rpt",
@@ -40,7 +45,7 @@ BOARD_FILES = [
     "docs/schematic_preview.png",
 ]
 EXTRA_FILES = {
-    "mmu-riser": ["gal/riser.pld", "gal/riser.jed", "gal/check_gal.py"],
+    "mmu-riser": ["check_logic.py", "gal/riser.pld", "gal/riser.jed", "gal/check_gal.py"],
 }
 TOP_FILES = ["README.md", "LICENSE"]
 OPTIONAL_TOP = ["docs/c128dcr-fit-check-1to1.pdf", "tools/memtest/README.md", "tools/memtest/fab/c128-memtest-u36.bin"]
@@ -53,8 +58,8 @@ def fail(msg):
     sys.exit("package_release: " + msg)
 
 
-def check_reports(board):
-    d = ROOT / "c128dcr" / board / "fab"
+def check_reports(board, rel_dir):
+    d = ROOT / rel_dir / "fab"
     drc, erc = (d / "drc.rpt").read_text(), (d / "erc.rpt").read_text()
     counts = [int(n) for n in re.findall(r"\*\* Found (\d+) ", drc)]
     if len(counts) != 3 or any(counts):
@@ -64,9 +69,9 @@ def check_reports(board):
         fail("%s: erc.rpt is not clean; rebuild" % board)
 
 
-def check_fresh(board, allow_stale):
-    base = ROOT / "c128dcr" / board
-    out = (base / "fab" / ("%s-gerbers.zip" % BOARDS[board])).stat().st_mtime
+def check_fresh(board, rel_dir, proj_name, allow_stale):
+    base = ROOT / rel_dir
+    out = (base / "fab" / ("%s-gerbers.zip" % proj_name)).stat().st_mtime
     srcs = [base / g for g in SOURCE_GLOBS if (base / g).exists()] + list((ROOT).glob(SHARED_GLOB))
     newer = [str(s.relative_to(ROOT)) for s in srcs if s.stat().st_mtime > out]
     if newer and not allow_stale:
@@ -96,16 +101,16 @@ def main():
     for t in OPTIONAL_TOP:
         if (ROOT / t).exists():
             entries.append((ROOT / t, "%s/%s" % (prefix, t)))
-    for board, name in BOARDS.items():
-        base = ROOT / "c128dcr" / board
+    for board, (rel_dir, name) in BOARDS.items():
+        base = ROOT / rel_dir
         if not (base / "fab").is_dir():
-            fail("%s has no fab/ folder; run `python3 build.py` in c128dcr/%s first" % (board, board))
+            fail("%s has no fab/ folder; run `python3 build.py` in %s first" % (board, rel_dir))
         for f in [f.format(name=name) for f in BOARD_FILES] + EXTRA_FILES.get(board, []):
             if not (base / f).exists():
-                fail("missing %s/%s; rebuild the board" % (board, f))
+                fail("missing %s/%s; rebuild the board" % (rel_dir, f))
             entries.append((base / f, "%s/%s/%s" % (prefix, board, f)))
-        check_reports(board)
-        check_fresh(board, a.allow_stale)
+        check_reports(board, rel_dir)
+        check_fresh(board, rel_dir, name, a.allow_stale)
 
     out = ROOT / a.out
     out.mkdir(exist_ok=True)

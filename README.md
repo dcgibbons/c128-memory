@@ -61,7 +61,7 @@ During the re-engineering and simulation of earlier dual-MMU designs, several su
 
 ### 1. The P0L / P1L Page Relocation Bug
 * **The Bug**: The original 1999 Mäkelä/Pessi equations and ytmytm's GAL equations remapped data bit 6 to bit 7 at every address except `$D505` (the Mode Configuration Register, MCR). However, MMU registers `$D507` (P0L) and `$D509` (P1L) define the **low byte of page relocation** for Page 0 (zero page) and Page 1 (stack). Because bit 6 was unconditionally remapped during writes to `$D507`/`$D509`, whenever a program relocated the zero page or stack to a page where bit 6 $\ne$ bit 7 (for example, relocated to page `$40`), the second MMU stored `$00` instead of `$40`. Subsequent accesses to that relocated page caused the second MMU to miscalculate page matching, selecting the **wrong bank pair** and corrupting memory.
-* **The Fix**: The new GAL logic ([`c128dcr/mmu-riser/gal/riser.pld`](c128dcr/mmu-riser/gal/riser.pld)) explicitly exempts `$D507` and `$D509` from bit 6 remapping. Both MMUs receive identical page pointer values.
+* **The Fix**: The remap logic ([`mmu-riser/`](mmu-riser/); original reference equations in [`mmu-riser/gal/riser.pld`](mmu-riser/gal/riser.pld)) explicitly exempts `$D507` and `$D509` from bit 6 remapping. Both MMUs receive identical page pointer values.
 
 ### 2. Read-Cycle Data Bus Contention
 * **The Bug**: In previous designs, the GAL outputs remapping the data lines into U2 were continuously driven active, even during CPU read cycles. When the CPU read from MMU registers, U2 attempted to drive the data bus at the same time the remap circuit was driving the inputs, causing direct bus contention, increased thermal stress, and voltage glitches.
@@ -81,13 +81,12 @@ During the re-engineering and simulation of earlier dual-MMU designs, several su
 
 ```text
 ├── common/                  # Shared router (router_rs), footprints, DRC, KiCad generators
-├── c128dcr/                 # Commodore 128DCR boards (complete, ready to build)
-│   ├── sram/                # 4× 4464 DRAM replacement module (U38–U41)
-│   └── mmu-riser/           # Dual-8722 MMU riser with ATF16V8B GAL
-│       └── gal/             # GAL equations (riser.pld), riser.jed, check_gal.py
-├── c128/                    # Commodore 128 (flat) & C128D boards (in active development)
-│   ├── sram/                # 16× 4164 DRAM replacement (low-profile for keyboard clearance)
-│   └── mmu-riser/           # Low-profile MMU riser for keyboard clearance
+├── mmu-riser/               # Shared C128/C128D/C128DCR dual-8722 MMU riser (74AHCT/ACT + GAL ref)
+│   └── gal/                 # Reference GAL equations (riser.pld), riser.jed, check_gal.py
+├── c128dcr/                 # Commodore 128DCR boards
+│   └── sram/                # 4× 4464 DRAM replacement module (U38–U41)
+├── c128/                    # Commodore 128 (flat) & plastic C128D boards
+│   └── sram/                # 16× 4164 DRAM replacement (U38–U53, RF shield removed)
 ├── tools/
 │   └── memtest/             # 32 KB U36 Function ROM March-C- & MMU qualification suite
 ├── AGENTS.md                # Agent guidelines and technical rules
@@ -101,9 +100,9 @@ During the re-engineering and simulation of earlier dual-MMU designs, several su
 
 | Model | DRAM Architecture | Space / Clearance Constraints | Board Directory & Implementation Status |
 |---|---|---|---|
-| **C128DCR** | 4× 64K×4 DRAM (4464, 18-pin DIP: U38–U41) | Metal desktop chassis, reasonable vertical clearance | [`c128dcr/sram/`](c128dcr/sram/) (**v1.0 hardware-verified** in 128 KB solo mode), [`c128dcr/mmu-riser/`](c128dcr/mmu-riser/) (**v1.0 design complete**, DRC & Gerbers ready, unbuilt) |
-| **C128** (flat) | 16× 64K×1 DRAM (4164, 16-pin DIP: U42–U57) | Extremely tight vertical clearance under keyboard frame & RF shield | [`c128/sram/`](c128/sram/), [`c128/mmu-riser/`](c128/mmu-riser/) — **In Development** (specifications & clearance constraints defined) |
-| **C128D** (plastic) | 16× 64K×1 DRAM (4164, 16-pin DIP: U42–U57) | Roomy desktop case; uses the same `c128` low-profile boards | [`c128/sram/`](c128/sram/), [`c128/mmu-riser/`](c128/mmu-riser/) — **In Development** (shares `c128` low-profile design) |
+| **C128DCR** | 4× 64K×4 DRAM (4464, 18-pin DIP: U38–U41) | Metal desktop chassis, reasonable vertical clearance | [`c128dcr/sram/`](c128dcr/sram/) (**v1.0 hardware-verified**, **v1.1** turnkey ready), [`mmu-riser/`](mmu-riser/) (**v1.1** discrete logic turnkey ready) |
+| **C128** (flat) | 16× 64K×1 DRAM (4164, 16-pin DIP: U38–U53) | Low-profile SRAM + RF shield removed for MMU riser | [`c128/sram/`](c128/sram/) (**v1.0** design complete, 1:1 fit checked), shares [`mmu-riser/`](mmu-riser/) (bench-verified fit) |
+| **C128D** (plastic) | 16× 64K×1 DRAM (4164, 16-pin DIP: U38–U53) | Roomy desktop case; uses the same flat-C128 SRAM + shared MMU riser | [`c128/sram/`](c128/sram/), shares [`mmu-riser/`](mmu-riser/) |
 
 ---
 
@@ -181,11 +180,14 @@ pip install -r requirements.txt
 # C128DCR SRAM board (≈5 min full routing; --reuse to skip)
 cd c128dcr/sram && python3 build.py
 
-# C128DCR MMU riser (≈3 min full routing; --reuse to skip)
-cd c128dcr/mmu-riser && python3 build.py
+# C128 / C128D flat SRAM board (≈5 min full routing; --reuse to skip)
+cd c128/sram && python3 build.py
 
-# Run the independent GAL 512-input logic simulation
-python3 c128dcr/mmu-riser/gal/check_gal.py
+# Shared C128/C128D/C128DCR MMU riser (≈2 min full routing; --reuse to skip)
+cd mmu-riser && python3 build.py
+
+# Run the discrete-logic + GAL 512-input simulations
+python3 mmu-riser/check_logic.py && python3 mmu-riser/gal/check_gal.py
 
 # Run DRC regression tests
 python3 common/test_drc.py

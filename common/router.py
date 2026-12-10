@@ -277,7 +277,7 @@ class Router:
                     w, h = h, w
                 half_w, half_h = w / 2, h / 2
                 vx, vy = x - p.x, y - p.y
-                if p.sym in ("r", "c"):
+                if p.sym in ("r", "c", "led"):
                     # A 2-terminal chip part's two pads sit purely along one
                     # axis (the gap between them), so the offset from the
                     # part centre (vx, vy) always points straight away from

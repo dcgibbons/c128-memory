@@ -94,7 +94,10 @@ def _pad(pd, rot, netstr, key, ind="    ", mirror=False):
     ang = (rot) % 360
     px = -pd.x if mirror else pd.x
     if pd.kind == "smd":
-        layers = '"B.Cu" "B.Paste" "B.Mask"' if mirror else '"F.Cu" "F.Paste" "F.Mask"'
+        if pd.paste:
+            layers = '"B.Cu" "B.Paste" "B.Mask"' if mirror else '"F.Cu" "F.Paste" "F.Mask"'
+        else:
+            layers = '"B.Cu" "B.Mask"' if mirror else '"F.Cu" "F.Mask"'
         typ = "smd"
     else:
         layers = '"*.Cu" "*.Mask"'
@@ -217,7 +220,7 @@ def write_pcb(path, parts, segs, vias, title_texts=(), logos=(), polys=()):
                       f(sz), f(sz), f(max(0.15, sz * 0.15)), (" (justify %s)" % just) if just else ""))
     for k, (layer, pts) in enumerate(polys):
         xy = " ".join("(xy %s %s)" % (f(x + OX), f(y + OY)) for x, y in pts)
-        out.append('  (gr_poly (pts %s) (stroke (width 0.01) (type solid)) (fill solid) '
+        out.append('  (gr_poly (pts %s) (stroke (width 0) (type solid)) (fill solid) '
                    '(layer "%s") (tstamp %s))' % (xy, layer, uid("poly", k)))
     for k, s in enumerate(segs):
         nn = pcb_net_name(s.net)

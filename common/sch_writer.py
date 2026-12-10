@@ -86,19 +86,31 @@ def box_symbol(name, ref, left, right, top=(), bottom=(), width=15.24, descr="")
 
 def two_pin(name, ref, kind):
     s = Sym(name, ref)
-    # resistor: pin 2 on top (pull-ups have +5V on pin 2)
-    top, bot = ("2", "1") if kind == "R" else ("1", "2")
+    # resistor: pin 2 on top (pull-ups have +5V on pin 2); LED: pin 2 = Anode on top, pin 1 = Cathode on bottom
+    top, bot = ("2", "1") if kind in ("R", "LED") else ("1", "2")
     s.pins.append((top, "~", "passive", 0, 3.81, 270, False))
     s.pins.append((bot, "~", "passive", 0, -3.81, 90, False))
     if kind == "R":
         s.graphics.append('(rectangle (start -1.016 2.54) (end 1.016 -2.54) (stroke (width 0.254) '
                           '(type default)) (fill (type none)))')
+    elif kind == "LED":
+        s.graphics.append('(polyline (pts (xy -1.27 1.27) (xy 1.27 1.27) (xy 0 -1.27) (xy -1.27 1.27)) '
+                          '(stroke (width 0.254) (type default)) (fill (type none)))')
+        s.graphics.append('(polyline (pts (xy -1.27 -1.27) (xy 1.27 -1.27)) '
+                          '(stroke (width 0.254) (type default)) (fill (type none)))')
+        s.graphics.append('(polyline (pts (xy 0 -1.27) (xy 0 -3.81)) '
+                          '(stroke (width 0) (type default)) (fill (type none)))')
+        s.graphics.append('(polyline (pts (xy 0 1.27) (xy 0 3.81)) '
+                          '(stroke (width 0) (type default)) (fill (type none)))')
+        s.graphics.append('(polyline (pts (xy 1.524 0.381) (xy 2.794 -0.381)) '
+                          '(stroke (width 0.2032) (type default)) (fill (type none)))')
+        s.graphics.append('(polyline (pts (xy 1.524 -0.635) (xy 2.794 -1.397)) '
+                          '(stroke (width 0.2032) (type default)) (fill (type none)))')
     else:
         s.graphics.append('(polyline (pts (xy -2.032 0.762) (xy 2.032 0.762)) (stroke (width 0.508) '
                           '(type default)) (fill (type none)))')
         s.graphics.append('(polyline (pts (xy -2.032 -0.762) (xy 2.032 -0.762)) (stroke (width 0.508) '
                           '(type default)) (fill (type none)))')
-        s.pins[0] = ("1", "~", "passive", 0, 3.81, 270, False)
     s.ref_at = (2.54, 1.27)
     s.val_at = (2.54, -1.27)
     return s

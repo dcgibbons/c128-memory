@@ -19,6 +19,7 @@ class Pad:
     w: float
     h: float
     drill: float = 0.0
+    paste: bool = True
 
 
 @dataclass
@@ -31,7 +32,7 @@ class Footprint:
     val_pos: tuple = (0.0, 0.0)
     smd: bool = True
     ref_hide: bool = False
-    val_hide: bool = False
+    val_hide: bool = True
     board_only: bool = False
 
 
@@ -152,10 +153,11 @@ def tssop(n):
     # pad" check only ~0.155-0.175mm (a confirmed Warning on all 14/16/20
     # pin variants). 2.0 sits inside the pad's inner edge, so there's no
     # overlap left to measure.
-    g += [("F.SilkS", "line", (-2.0, -blen / 2 - 0.11, 2.0, -blen / 2 - 0.11, 0.12)),
-          ("F.SilkS", "line", (-2.0, blen / 2 + 0.11, 2.0, blen / 2 + 0.11, 0.12)),
+    end_y = max(blen / 2 + 0.11, (half - 1) * 0.65 / 2 + 0.48)
+    g += [("F.SilkS", "line", (-2.0, -end_y, 2.0, -end_y, 0.12)),
+          ("F.SilkS", "line", (-2.0, end_y, 2.0, end_y, 0.12)),
           ("F.SilkS", "circle", (-1.5, y0, 0.2, 0.12))]
-    g += _box(-3.85, -blen / 2 - 0.25, 3.85, blen / 2 + 0.25, "F.CrtYd", 0.05)
+    g += _box(-3.85, -max(blen / 2 + 0.25, end_y + 0.14), 3.85, max(blen / 2 + 0.25, end_y + 0.14), "F.CrtYd", 0.05)
     return Footprint("TSSOP-%d_4.4x%gmm_P0.65mm" % (n, blen), pads, g,
                      descr="TSSOP-%d 4.4mm body" % n,
                      ref_pos=(0, 0), val_pos=(0, 1.2))
@@ -226,6 +228,25 @@ def chip_named(prefix, size):
     return f
 
 
+def led(size="0805"):
+    """0805 SMD LED. Pin 1 = Cathode (left, -x), Pin 2 = Anode (right, +x)."""
+    if size != "0805":
+        raise ValueError("Unsupported LED size: %s" % size)
+    dx, w, h, bx, by = 0.95, 1.0, 1.45, 1.0, 0.625
+    pads = [Pad("1", "smd", "roundrect", -dx, 0, w, h),
+            Pad("2", "smd", "roundrect", dx, 0, w, h)]
+    g = _box(-bx, -by, bx, by, "F.Fab", 0.1)
+    g.append(("F.Fab", "line", (-0.65, -by, -0.65, by, 0.1)))
+    # Cathode U-mark outside pin 1 (-x), clearing pad 1 mask (-1.50, +-0.775) by >= 0.18 mm
+    g += [("F.SilkS", "line", (-1.75, -0.96, -1.75, 0.96, 0.12)),
+          ("F.SilkS", "line", (-1.75, -0.96, -1.65, -0.96, 0.12)),
+          ("F.SilkS", "line", (-1.75, 0.96, -1.65, 0.96, 0.12))]
+    cx, cy = dx + w / 2 + 0.25, h / 2 + 0.25
+    g += _box(-cx, -cy, cx, cy, "F.CrtYd", 0.05)
+    return Footprint("LED_0805_2012Metric", pads, g, descr="0805 SMD LED (pin 1 = cathode)",
+                     ref_pos=(0, -1.7), val_pos=(0, 1.7), val_hide=True)
+
+
 def solder_jumper3():
     """3-pad solder jumper, all open; bridge 1-2 or 2-3 with solder."""
     pads = [Pad("1", "smd", "rect", -1.2, 0, 0.9, 1.4),
@@ -241,7 +262,7 @@ def solder_jumper3():
 
 def testpoint():
     """Bare SMD test pad (1.3 mm, top side) for a scope probe tip."""
-    pads = [Pad("1", "smd", "circle", 0, 0, 1.3, 1.3)]
+    pads = [Pad("1", "smd", "circle", 0, 0, 1.3, 1.3, paste=False)]
     g = _box(-0.9, -0.9, 0.9, 0.9, "F.CrtYd", 0.05)
     # Both ref and value are hidden: build.py draws its own short silkscreen
     # label under each test point (e.g. "CE" for CE_PRE) instead of KiCad's
@@ -288,6 +309,64 @@ def jst_ph2_horizontal():
     return Footprint("JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal", pads, g,
                      descr="JST PH 2-pin horizontal (side-entry), 2.0mm (S2B-PH-K)",
                      ref_pos=(1.0, -2.55), val_pos=(1.0, 7.45), smd=False)
+
+
+def jst_ph2_smd_vertical():
+    """JST PH 2-pin vertical SMD header (B2B-PH-SM4-TB), 2.0 mm pitch.
+    Geometry from KiCad's JST_PH_B2B-PH-SM4-TB_1x02-1MP_P2.00mm_Vertical."""
+    pads = [Pad("1", "smd", "roundrect", -1.0, 0.5, 1.0, 5.5),
+            Pad("2", "smd", "roundrect", 1.0, 0.5, 1.0, 5.5),
+            Pad("MP1", "smd", "roundrect", -3.4, -1.75, 1.6, 3.0),
+            Pad("MP2", "smd", "roundrect", 3.4, -1.75, 1.6, 3.0)]
+    g = _box(-3.975, -4.25, 3.975, 0.75, "F.Fab", 0.1)
+    g += [("F.Fab", "line", (-1.5, 0.75, -1.0, 0.0429, 0.1)),
+          ("F.Fab", "line", (-1.0, 0.0429, -0.5, 0.75, 0.1))]
+    g += [("F.SilkS", "line", (-4.085, -4.36, 4.085, -4.36, 0.12)),
+          ("F.SilkS", "line", (-4.085, -3.51, -4.085, -4.36, 0.12)),
+          ("F.SilkS", "line", (-4.085, 0.01, -4.085, 0.86, 0.12)),
+          ("F.SilkS", "line", (-4.085, 0.86, -1.76, 0.86, 0.12)),
+          ("F.SilkS", "line", (-1.76, 0.86, -1.76, 3.25, 0.12)),
+          ("F.SilkS", "line", (4.085, -4.36, 4.085, -3.51, 0.12)),
+          ("F.SilkS", "line", (4.085, 0.01, 4.085, 0.86, 0.12)),
+          ("F.SilkS", "line", (4.085, 0.86, 1.76, 0.86, 0.12))]
+    g += _box(-4.7, -4.75, 4.7, 3.75, "F.CrtYd", 0.05)
+    return Footprint("JST_PH_B2B-PH-SM4-TB_1x02-1MP_P2.00mm_Vertical", pads, g,
+                     descr="JST PH 2-pin vertical SMD, 2.0mm (B2B-PH-SM4-TB)",
+                     ref_pos=(0, -5.45), val_pos=(0, 4.45), val_hide=True)
+
+
+def jst_ph2_smd_horizontal():
+    """JST PH 2-pin horizontal (side-entry) SMD header (S2B-PH-SM4-TB / PH-2AWT),
+    2.0 mm pitch.  Geometry from KiCad's
+    JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal."""
+    pads = [Pad("1", "smd", "roundrect", -1.0, -2.85, 1.0, 3.5),
+            Pad("2", "smd", "roundrect", 1.0, -2.85, 1.0, 3.5),
+            Pad("MP1", "smd", "roundrect", -3.35, 2.9, 1.5, 3.4),
+            Pad("MP2", "smd", "roundrect", 3.35, 2.9, 1.5, 3.4)]
+    g = [("F.Fab", "line", (-3.95, -3.2, -3.95, 4.4, 0.1)),
+         ("F.Fab", "line", (-3.95, -3.2, -3.15, -3.2, 0.1)),
+         ("F.Fab", "line", (-3.95, 4.4, 3.95, 4.4, 0.1)),
+         ("F.Fab", "line", (-3.15, -3.2, -3.15, -1.6, 0.1)),
+         ("F.Fab", "line", (-3.15, -1.6, 3.15, -1.6, 0.1)),
+         ("F.Fab", "line", (-1.5, -1.6, -1.0, -0.892893, 0.1)),
+         ("F.Fab", "line", (-1.0, -0.892893, -0.5, -1.6, 0.1)),
+         ("F.Fab", "line", (3.15, -3.2, 3.95, -3.2, 0.1)),
+         ("F.Fab", "line", (3.15, -1.6, 3.15, -3.2, 0.1)),
+         ("F.Fab", "line", (3.95, -3.2, 3.95, 4.4, 0.1))]
+    g += [("F.SilkS", "line", (-4.06, -3.31, -3.04, -3.31, 0.12)),
+          ("F.SilkS", "line", (-4.06, 0.94, -4.06, -3.31, 0.12)),
+          ("F.SilkS", "line", (-3.04, -3.31, -3.04, -1.71, 0.12)),
+          ("F.SilkS", "line", (-3.04, -1.71, -1.76, -1.71, 0.12)),
+          ("F.SilkS", "line", (-2.34, 4.51, 2.34, 4.51, 0.12)),
+          ("F.SilkS", "line", (-1.76, -1.71, -1.76, -4.6, 0.12)),
+          ("F.SilkS", "line", (3.04, -3.31, 3.04, -1.71, 0.12)),
+          ("F.SilkS", "line", (3.04, -1.71, 1.76, -1.71, 0.12)),
+          ("F.SilkS", "line", (4.06, -3.31, 3.04, -3.31, 0.12)),
+          ("F.SilkS", "line", (4.06, 0.94, 4.06, -3.31, 0.12))]
+    g += _box(-4.6, -5.1, 4.6, 5.1, "F.CrtYd", 0.05)
+    return Footprint("JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal", pads, g,
+                     descr="JST PH 2-pin horizontal (side-entry) SMD, 2.0mm (S2B-PH-SM4-TB)",
+                     ref_pos=(0, -5.8), val_pos=(0, 5.8), val_hide=True)
 
 
 def header_1x2():

@@ -3,9 +3,9 @@ notes and title.  The generic writer is common/sch_writer.py."""
 import design as D
 from sch_writer import box_symbol, two_pin
 
-TITLE = ("C128DCR 256KB SRAM module", "2026-10-11", "1.0",
+TITLE = ("C128DCR 256KB SRAM module", "2026-12-07", "1.1",
          "Replaces U38-U41 (4x 41464/41254 64Kx4 DRAM) in the Commodore 128DCR",
-         "IS61C5128AS-25 SRAM, 74AHCT573 row/column/bank latches, RC-timed /CAS decode; BANK_HI from MMU riser")
+         "CY62148ELL-55SXIT SRAM (IS61C5128AS-25 fallback), 74AHCT573 latches, RC-timed /CAS decode, 3x status LEDs")
 
 
 DRAM_PIN_NAMES = {1: "~{OE}", 2: "DQ1", 3: "DQ2", 4: "~{W}", 5: "~{RAS}", 6: "A6",
@@ -18,27 +18,17 @@ def build_symbols():
     dram = DRAM_PIN_NAMES
     left = [(str(k), dram[k], "passive") for k in range(1, 10)]
     right = [(str(k), dram[k], "passive") for k in range(18, 9, -1)]
-    syms["socket_u38"] = box_symbol("DRAM_Socket_41464", "P", left, right, width=12.7,
-                                    descr="Plug into original 41464/41254 64Kx4 DRAM socket")
-    keep = D.P4_PINS
-    left = [(str(k), dram[k], "passive") if k in keep else None for k in range(1, 10)]
-    right = [(str(k), dram[k], "passive") if k in keep else None for k in range(18, 9, -1)]
-    syms["socket_u41"] = box_symbol("DRAM_Socket_41464_Partial", "P", left, right, width=12.7,
-                                    descr="Partial plug (%d pins) into original DRAM socket" % len(keep))
+    syms["socket_41464"] = box_symbol("DRAM_Socket_41464", "P", left, right, width=12.7,
+                                      descr="Full 18-pin plug into original 41464/41254 64Kx4 DRAM socket")
     sp = D.SRAM_PIN_NAMES
     addr_order = [12, 11, 10, 9, 8, 7, 6, 5, 27, 26, 23, 25, 4, 28, 3, 31, 2, 1]
     left = [(str(p), sp[p], "input") for p in addr_order]
-    # pin 30 (A18, tied to +5V) sits inline in this signal-pin list rather
-    # than a dedicated top=/bottom= slot (those are already used for the
-    # SRAM's real VCC/VSS) -- a power pin's value-text offset (3.81mm) is
-    # wider than this list's 2.54mm row pitch, so without a gap it lands on
-    # the very next row (confirmed: "+5V" overlapping pin 24's "OE_N").
     right = [(str(p), sp[p], "bidirectional") for p in (13, 14, 15, 17, 18, 19, 20, 21)]
     right += [None, ("22", sp[22], "input"), ("30", sp[30], "input"), None,
               ("24", sp[24], "input"), ("29", sp[29], "input")]
-    syms["sram"] = box_symbol("IS61C5128AS", "U", left, right,
+    syms["sram"] = box_symbol("CY62148ELL", "U", left, right,
                               top=[("32", "VCC", "power_in")], bottom=[("16", "VSS", "power_in")],
-                              width=17.78, descr="512K x 8 static RAM (IS61C5128AS-25QLI, SOP-32)")
+                              width=17.78, descr="512K x 8 static RAM (CY62148ELL-55SXIT, SOIC-32)")
     left = [(str(2 + k), "D%d" % k, "input") for k in range(8)] + [None, ("11", "LE", "input"),
                                                                    ("1", "~{OE}", "input")]
     right = [(str(19 - k), "Q%d" % k, "tri_state") for k in range(8)]
@@ -67,19 +57,18 @@ def build_symbols():
                               descr="Single inverter")
     syms["tp"] = box_symbol("TestPoint", "TP", [("1", "1", "passive")], [], width=2.54,
                             descr="test point")
-    syms["1g08"] = box_symbol("74AHCT1G08", "U", [("1", "A", "input"), ("2", "B", "input")],
-                              [None, ("4", "Y", "output")], top=[("5", "VCC", "power_in")],
-                              bottom=[("3", "GND", "power_in")], width=10.16,
-                              descr="Single 2-input AND")
-    syms["jst2"] = box_symbol("Conn_JST_PH_2", "J", [("1", "Pin_1", "passive"), ("2", "Pin_2", "passive")],
-                              [], width=5.08, descr="JST PH 2-pin header")
+    syms["jst2_smd"] = box_symbol("Conn_JST_PH_2_SMD", "J",
+                                  [("1", "Pin_1", "passive"), ("2", "Pin_2", "passive")],
+                                  [("MP1", "MP", "passive"), ("MP2", "MP", "passive")],
+                                  width=7.62, descr="JST PH 2-pin SMD horizontal header (PH-2AWT)")
     syms["r"] = two_pin("R", "R", "R")
     syms["c"] = two_pin("C", "C", "C")
+    syms["led"] = two_pin("LED", "D", "LED")
     return syms
 
 
 def sym_key(part):
-    return {"P1": "socket_u38", "P4": "socket_u41"}.get(part.ref, part.sym)
+    return {"P1": "socket_41464", "P4": "socket_41464"}.get(part.ref, part.sym)
 
 
 LAYOUT = {   # ref -> (x, y) on A3 sheet, all on 2.54 grid
@@ -88,11 +77,10 @@ LAYOUT = {   # ref -> (x, y) on A3 sheet, all on 2.54 grid
     "U1": (248.92, 124.46), "U4": (342.9, 66.04),
     "R4": (325.12, 121.92), "C7": (340.36, 129.54), "U5": (365.76, 119.38),
     "U9": (203.2, 205.74), "U10": (248.92, 205.74), "U7": (284.48, 210.82),
-    "J1": (342.9, 165.1), "R1": (365.76, 162.56),
-    # pitch widened from 12.7 to 15.24mm (and the row shifted left to still
-    # fit TP7 on the sheet): at 12.7 each test point's own net-name label
-    # ran into the box of the test point to its left (confirmed by
-    # rendering -- e.g. "WE_N"/"DLY" visually merging).
+    "J1": (350.52, 165.1), "R1": (378.46, 162.56),
+    "R2": (294.64, 144.78), "LED1": (294.64, 160.02),
+    "R3": (304.8, 144.78), "LED2": (304.8, 160.02),
+    "R5": (314.96, 144.78), "LED3": (314.96, 160.02),
     "TP1": (320.04, 190.5), "TP2": (335.28, 190.5), "TP3": (350.52, 190.5),
     "TP4": (365.76, 190.5), "TP5": (381.0, 190.5), "TP6": (396.24, 190.5),
     "TP7": (411.48, 190.5),
@@ -102,7 +90,7 @@ LAYOUT = {   # ref -> (x, y) on A3 sheet, all on 2.54 grid
 }
 
 
-NOTES = """C128DCR 256 KB SRAM MODULE v1.0 - replaces U38..U41 (4x 41464/41254 64Kx4 DRAM)
+NOTES = """C128DCR 256 KB SRAM MODULE v1.1 - replaces U38..U41 (4x 41464/41254 64Kx4 DRAM)
 
 HOW IT WORKS
  - The DRAM interface is multiplexed: MA0-7 carry the row address while ~RAS falls,
@@ -115,34 +103,23 @@ HOW IT WORKS
    It closes >= ~15 ns after ~CAS falls (setup 3.5 ns) and re-opens only after ~CE has risen.
  - U9: ~WE = DWE | DLY, so a write starts only after A16/A17 have settled; it ends when ~CE rises.
  - U10: ~OE = NOT DWE, so the SRAM drives the bus only on reads.
- - RAS-only refresh cycles never assert ~CAS, so the SRAM simply ignores them.
- - Address/data pin order on U1/U2/U3 is deliberately scrambled for routing - any permutation of
-   SRAM address or data lines is transparent to the computer.
+ - LED1 (PWR, green), LED2 (WR, yellow, active-low ~WE), LED3 (256K, white, active-low A17).
  - TP1-TP7: CE_PRE (~CE), DLY, ~WE, A16, A17, GND, +5V for timing measurements and power checks.
 
 STOCK C128 = 128 KB (banks 0/1).  Banks 2/3 need the MMU riser (second 8722): its BANK_HI
 (second MMU's ~CAS1) arrives on J1.  Leave J1 open otherwise - R1 pulls BANK_HI high.
 
-SRAM: IS61C5128AS-25QLI (512Kx8, TTL-level inputs, VIH 2.2 V min).  Pin 1 = our A17, pin 30 = +5V
-(its A18: upper 256K used).  Substitutes must have VIH <= 2.4 V at 5 V and the same pinout.
+SRAM: CY62148ELL-55SXIT (512Kx8, 55ns, VIH 2.2 V min, JLC turnkey).  IS61C5128AS-25QLI is a
+pin-for-pin drop-in fallback.  Pin 1 = A17, pin 30 = +5V (A18: upper 256K used).
 
-PHYSICAL: P1 plugs into the U38 socket, P4 into U41 (machined round-pin strips).
-DCR DRAMs have pin 1 bottom-right (notch to the front); the plug footprints match that.
-U39/U40 are spanned but not used - only U38 (D0-3, ~CAS0) and U41 (D4-7, ~CAS1) carry needed signals.
-Chip pitch is caliper-measured: 0.6875 in between U38-U39-U40-U41 pin-1s."""
+PHYSICAL: P1 plugs into U38, P4 into U41 (full 18-pin machined strips; dual-wipe sockets recommended).
+DCR DRAMs have pin 1 bottom-right (notch to the front); U39/U40 are spanned but stay empty."""
 
 
 def decorate(sh):
-    # power flags (flag and power port on the same point).  Below the
-    # decoupling caption instead of nested between C8/C9 -- the old spot put
-    # the +5V flag right on top of C8's "100nF" value text and the GND flag
-    # on top of C9's own reference label (confirmed by rendering); a spot
-    # merely past C10 turned out to sit on an existing wire (ERC: U10's Y
-    # output shorted into the GND flag) -- below everything else on the
-    # sheet is the one place guaranteed clear of both pads and wires.
     sh.flag(124.46, 264.16, 180)
     sh.power("+5V", 124.46, 264.16)
     sh.flag(124.46, 274.32, 0)
     sh.power("GND", 124.46, 274.32)
     sh.text(NOTES, 182.88, 15.0, 1.27)
-    sh.text("Decoupling: C1 U1, C2 U2, C3 U3, C4 U4, C6 U7, C8 U5, C9 U9, C10 U10, C5 bulk.  JLC places the passives and every IC except U1 (no LCSC stock); U1 is always hand-soldered.", 124.46, 254.0)
+    sh.text("Decoupling: C1 U1, C2 U2, C3 U3, C4 U4, C6 U7, C8 U5, C9 U9, C10 U10, C5 bulk.  100% JLC SMD assembly (only P1/P4 pins hand-soldered).", 124.46, 254.0)
