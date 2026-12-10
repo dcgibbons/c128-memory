@@ -1,24 +1,36 @@
-# C128DCR 256 KB SRAM module, v1.0
+# C128DCR 256 KB SRAM module, v1.1
 
 A drop-on replacement for the four main-memory DRAMs (U38–U41, 41464/41254
-64K×4) of the Commodore 128DCR, built around one IS61C5128AS-25QLI static RAM
-(512K×8, 256 KB of it used).
+64K×4) of the Commodore 128DCR, built around one CY62148ELL-55SXIT static RAM
+(512K×8, 256 KB of it used; `IS61C5128AS-25QLI` is a pin-for-pin drop-in
+fallback).
 
 **C128DCR only.** The flat C128 and the plastic C128D have a different RAM
 layout, and in the flat C128 the keyboard leaves no room for a board at this
 height.
 
 * Stock C128: uses banks 0/1 (128 KB), exactly like the original DRAM.
-* With the [MMU riser](../mmu-riser/) (second 8722 MMU) plugged into J1 with a
+* With the [MMU riser](../../mmu-riser/) (second 8722 MMU) plugged into J1 with a
   JST-PH 2-pin cable, all 256 KB are usable. No other wiring and no
   motherboard modifications.
 
-**Status: v1.0 built and verified in 128 KB solo mode on a real C128DCR**
-(C64 Diag, DesTestMAX, C128 BASIC, and [`tools/memtest/`](../../tools/memtest/)
-full 1 MHz + 2 MHz March-C-, MMU P0/P1 relocation, Common RAM, and ROM
-write-through burn-in). 256 KB operation with the [MMU riser](../mmu-riser/)
-and the scope measurements under "Qualification" remain to be checked once J1
-is populated.
+**Changes in v1.1 (from v1.0 hardware-verified build):**
+* **100% JLC SMD turnkey assembly:** `U1` switched to LCSC-stocked
+  `CY62148ELL-55SXIT` (`C511135`, SOIC-32) and `J1` switched to SMD horizontal
+  side-entry `PH-2AWT` (`C2763693`) on a `+8.9 mm` right-side extension past `U41`
+  (`74.9 × 31.32 mm` outline — keeps the exact v1.0 `31.32 mm` height so it clears
+  both `U36` behind and the chassis front steel lip in front, with the exact same v1.0
+  cable exit). Only the `P1`/`P4` pin strips are hand-soldered.
+* **Full 18-pin `P4` (`U41`):** no more cutting/soldering partial pin strips
+  (two intact 9-pin strips each at `P1` and `P4`).
+* **Status LEDs (`LED1–LED3`):** 3× JLC Basic 0805 LEDs (`PWR` green, `WR`
+  yellow on `/WE`, `256K` white on `A17`) at ~1 mA each, stacked cleanly below
+  `J1` in the right wing so the `U41` (`P4`) pins stay completely clear.
+* **High-stock `U5`:** updated `SN74LVC1G17` from low-stock `C7836` to TI
+  `SN74LVC1G17QDBVRQ1` (`C202202`).
+* **Bend-free removal:** recommend **dual-wipe DIP-18 sockets** on the
+  motherboard instead of rigid machined sockets (cuts extraction force ~3× and
+  prevents bending pins during removal).
 
 Only the generator is kept in git. `kicad/`, `docs/` and `fab/` are build
 outputs: run `pip install -r ../../requirements.txt` and then `python3 build.py`
@@ -40,16 +52,17 @@ selected by `/CAS0` (U38/U39) and bank 1 by `/CAS1` (U40/U41). The module turns
 that back into a flat 18-bit address:
 
 | Part | Function |
-|------|----------|
+|---|---|
 | U4 74AHCT08 | `CE_PRE = CAS0 & CAS1`: the SRAM's `/CE` (one gate). `CE_N` = CE_PRE + 2 gates (column-latch LE). `ROWLE = RAS & DLY` (row-latch LE) |
-| R4, C7, U5 74LVC1G17 | `DLY` = CE_PRE through 680 Ω / 33 pF into a Schmitt buffer: both edges lag CE_PRE by a delay set by the RC and U5's datasheet thresholds, not by gate speeds |
+| R4, C7, U5 74LVC1G17Q | `DLY` = CE_PRE through 680 Ω / 33 pF into a Schmitt buffer: both edges lag CE_PRE by a delay set by the RC and U5's datasheet thresholds, not by gate speeds |
 | U7 74AHCT573 | **bank latch** (2 of 8 channels): `A16 = /CAS0` (high = bank 1), `A17 = BANK_HI` (low = banks 2/3), LE = `DLY`. TTL-level inputs take `/CAS0` (74F32 output) and `BANK_HI` (8722 NMOS output) directly |
 | U2 74AHCT573 | **row latch**, LE = `RAS & DLY`: closes when `/RAS` falls and stays closed until after the SRAM is deselected |
 | U3 74AHCT573 | **column latch**, LE = `CE_N` |
 | U9 74AHCT1G32 | SRAM `/WE = DWE \| DLY`: a write can only start once A16/A17 have settled |
 | U10 74AHCT1G04 | SRAM `/OE = NOT DWE`: the SRAM drives the bus only on reads |
 | J1 + R1 | `BANK_HI` from the MMU riser (its second MMU's `/CAS1`). R1 pulls it high: with nothing plugged in the board is a plain 128 KB module |
-| U1 IS61C5128AS-25 | 512K×8 SRAM, 256K used (pin 1 = A17, pin 30 = A18 held high) |
+| U1 CY62148ELL-55SXIT | 512K×8 SRAM, 256K used (pin 1 = A17, pin 30 = A18 held high) |
+| LED1–LED3 + R2, R3, R5 | Status LEDs: `PWR` (green, `+5V`), `WR` (yellow, active-low `/WE`), `256K` (white, active-low `A17`) |
 | TP1–TP7 | test points: CE_PRE (`/CE`), DLY, `/WE`, A16, A17, GND, +5V |
 
 RAS-only refresh never asserts a `/CAS`, so the SRAM ignores refresh cycles.
@@ -80,19 +93,15 @@ Both use `DLY`. With τ = 680 Ω × (33 pF + input capacitance), R ±1 %, C ±5 
 | latches re-open after `/CE` rises | ≈11 ns | ≈46 ns | after the write ends; before the next `/RAS` falls |
 
 * **Reads:** `/CE` is one AHCT gate after `/CAS` (≤ ≈8.5 ns), so data is valid
-  about ≤ 35 ns after `/CAS` falls (address via the latches + the SRAM's 25 ns
-  access time), assuming that access time applies at the motherboard bus load.
+  about ≤ 64 ns after `/CAS` falls with the 55 ns `CY62148ELL-55SXIT` (or
+  ≤ 35 ns with the 25 ns `IS61C5128AS-25QLI`).
 * **Write end:** a write ends when `/CE` rises, one gate (≤ ≈8.5 ns) after
   `/CAS` rises. The 8502 holds write data ≥ 40 ns after φ0 falls (Programmer's
   Reference Guide, Table 16-5), so `/CAS` must rise no later than ≈30 ns after
   φ0 falls.
-* **Write pulse:** a late DLY shortens the write. The old ≥ 45 ns `/WE`-low /
-  ≈100 ns `/CAS`-low figures were sized for the retired 55 ns AS6C4008-55SIN.
-  The IS61C5128AS-25QLI's write-cycle table (ISSI datasheet) gives its 25 ns
-  grade a tWP (write pulse width) minimum of 15 ns, vs. the old part's 45 ns
-  -- keeping the same margin the old figures left beyond tWP for DLY's own
-  delay (≈100 − 45 = 55 ns), `/CAS` needs to stay low ≥ ≈70 ns in a write.
-  Measure this directly in the "Qualification" pass below regardless.
+* **Write pulse:** the `CY62148ELL-55SXIT` requires `tPWE` ≥ 45 ns (`IS61C5128AS-25QLI`
+  requires `tWP` ≥ 15 ns). Keeping `U9` as a single gate on `/WE` preserves the
+  full ≈55 ns `DLY` margin, requiring `/CAS` low ≥ ≈100 ns on writes.
 * **Column latch:** closes 3 gates after `/CAS` (≈3–25 ns). This relies on MA
   holding the column address that long after `/CAS` falls, which DRAM timing
   requires anyway.
@@ -105,24 +114,21 @@ the socket pins:
   data line: write-end vs data hold, `/CAS` low time, read data vs the CPU/VIC
   sampling point.
 * `/CAS` rising to the next `/RAS` falling (must exceed the latch re-open time).
-* Data-bus high level against the SRAM's 2.4 V input threshold: the 8502's
-  guaranteed output high is also 2.4 V. The original 41464 DRAMs had the same
-  2.4 V input spec, so this is no worse than stock, but measure it.
+* Data-bus high level against the SRAM's 2.2 V input threshold (`VIH`).
 * BANK_HI at the SRAM board with the riser cable fitted (edges, ringing).
 
 ## SRAM choice
 
-The BOM uses the **IS61C5128AS-25QLI** (ISSI, 512K×8, 5 V, TTL-level inputs:
-VIH 2.2 V min). Its pin 1 (A17) is driven by our A17 directly and pin 30
-(A18) is held high, so the upper 256 KB are used. Switched to this from the
-original AS6C4008-55SIN when that part became hard to source (long lead
-times/restricted availability at major distributors) -- same JEDEC-standard
-SOP-32 package and pin-for-pin identical pinout, so this was a drop-in swap,
-not a board redesign.
+The BOM uses the **CY62148ELL-55SXIT** (Infineon/Cypress, 512K×8, 4.5–5.5 V,
+TTL-level inputs: `VIH` 2.2 V min, LCSC `C511135`) so JLCPCB can assemble the
+entire board. Its pin 1 (A17) is driven by our A17 directly and pin 30 (A18) is
+held high, so the upper 256 KB are used. The **IS61C5128AS-25QLI** (25 ns,
+Mouser/DigiKey) is pin-for-pin and footprint-identical as a hand-solder drop-in
+fallback whenever `C511135` stock is low.
 
-Substitutes must have the same JEDEC SOP-32 pinout, ≤ 55 ns access and
-**VIH ≤ 2.4 V at 5 V** (TTL-compatible inputs). Several 2.7–5.5 V SRAMs
-specify VIH as 0.7 × VCC (3.5 V at 5 V) and will not read the C128's bus
+Substitutes must have the same JEDEC SOP-32/SOIC-32 450 mil pinout, ≤ 55 ns
+access and **VIH ≤ 2.4 V at 5 V** (TTL-compatible inputs). Several 2.7–5.5 V
+SRAMs specify VIH as 0.7 × VCC (3.5 V at 5 V) and will not read the C128's bus
 reliably. Check the datasheet before substituting. The AS6C2008A in particular
 is not a supported substitute.
 
@@ -133,17 +139,19 @@ is not a supported substitute.
    notch toward the front**, on a caliper-measured **0.6875″ (17.4625 mm)**
    pitch. U38 pin 1 → U41 pin 1 is 52.3875 mm. Print
    `fab/c128dcr-sram-fit-check-1to1.pdf` at 100 % (the outline must measure
-   66.0 × 31.3 mm) and lay it over the RAM row to confirm before ordering. If
+   74.9 × 31.32 mm) and lay it over the RAM row to confirm before ordering. If
    your board differs, set `CHIP_PITCH` in `design.py` and rebuild.
 2. Only **U38** (D0–D3, `/CAS0`) and **U41** (D4–D7, `/CAS1`) carry signals the
-   module needs. The board spans all four positions but plugs into those two
-   sockets only; U39/U40 stay empty.
-3. Plug pins: **machined round-pin male strips** into **machined sockets** at
-   U38 and U41. P1 uses all 18 pins; P4 uses 11 (1, 2, 3, 8, 9, 10, 11, 15, 16,
-   17, 18).
-4. Check clearance to the ROMs above the RAM row and the caps (C38–C41)
-   below. The board is 66.0 × 31.3 mm and extends 6 mm above the top row of
-   plug pins.
+   module needs. The board spans all four positions and plugs into those two
+   sockets with full 18-pin strips; U39/U40 stay empty.
+3. Plug pins: **machined round-pin male strips** (2× 9-pin strips per plug,
+   36 pins total) into **dual-wipe DIP-18 sockets** at U38 and U41 (dual-wipe
+   sockets reduce extraction force ~3× vs. machined sockets and avoid bent pins
+   if you remove the board later).
+4. Check clearance to `U36` / the ROMs above the RAM row, the chassis front
+   steel lip just in front of the RAM sockets, and the passives to the right of
+   `U41` (v1.1 keeps the exact v1.0 `31.32 mm` height and extends `+8.9 mm`
+   past `U41` on the right for horizontal SMD `J1`).
 
 ## Bill of materials
 
@@ -151,40 +159,44 @@ Generated to `docs/bom.csv` (and `fab/jlc-bom.csv` / `fab/macrofab-bom.csv`) by 
 
 | Qty | Ref | Part | LCSC |
 |---|---|---|---|
-| 1 | U1 | IS61C5128AS-25QLI (SOP-32 450 mil) | Mouser/DigiKey |
+| 1 | U1 | CY62148ELL-55SXIT (SOIC-32 450 mil) *(or IS61C5128AS-25QLI)* | C511135 |
 | 3 | U2, U3, U7 | SN74AHCT573PWR (TSSOP-20) | C141311 |
 | 1 | U4 | SN74AHCT08PWR (TSSOP-14) | C155175 |
-| 1 | U5 | SN74LVC1G17DBVR (SOT-23-5) | C7836 |
+| 1 | U5 | SN74LVC1G17QDBVRQ1 (SOT-23-5) | C202202 |
 | 1 | U9 | 74AHCT1G32W5-7 (SOT-23-5) | C842290 |
 | 1 | U10 | SN74AHCT1G04DBVR (SOT-23-5) | C30326 |
+| 1 | LED1 | KT-0805G Green 0805 LED (`PWR`) | C2297 |
+| 1 | LED2 | KT-0805Y Yellow 0805 LED (`WR`) | C2296 |
+| 1 | LED3 | KT-0805W White 0805 LED (`256K`) | C34499 |
 | 8 | C1–C4, C6, C8–C10 | 100 nF 0603 X7R (one per IC) | C14663 |
 | 1 | C5 | 10 µF 0805 X5R | C15850 |
 | 1 | C7 | 33 pF 0603 C0G | C1663 |
-| 1 | R1 | 10 k 0603 | C25804 |
+| 1 | R1 | 10 kΩ 0603 | C25804 |
+| 3 | R2, R3, R5 | 2.2 kΩ 0603 (LED current limit) | C4190 |
 | 1 | R4 | 680 Ω 0603 1 % | C23228 |
-| 1 | J1 | JST PH 2-pin horizontal, S2B-PH-K-S (optional, for the MMU riser) | C173752 |
-| 29 pins | P1, P4 | machined round-pin male strip (generic is fine) | |
+| 1 | J1 | JST PH 2-pin SMD horizontal, PH-2AWT (`S2B-PH-SM4-TB` footprint) | C2763693 |
+| 36 pins | P1, P4 | machined round-pin male strip (4× 9-pin strips) | |
 | | TP1–TP7 | bare test-point pads, no part | |
 
 ### Ordering from JLCPCB
 
-JLC places the passives (all JLC *basic* parts, no extended-part fees there)
-plus every IC except the SRAM itself (U1), which LCSC doesn't stock at all.
-The other ICs are extended parts (about $3 per part type per order, roughly
-$20 total) -- worth it over hand-soldering three TSSOP-20 latches plus the
-SOT-23-5 parts yourself. U1 still has to be bought separately (Mouser/DigiKey)
-and hand-soldered; it's a straightforward SOP-32, a quick pass with the iron
-and some flux.
+JLC assembles **every SMD component on the board** (passives and LEDs are all
+JLC *basic* parts with no extended fees; the ICs and SMD JST-PH connector `J1`
+are extended parts). Once received, only the `P1` and `P4` machined pin strips
+need to be soldered by hand.
 
-Upload `fab/c128dcr-sram-gerbers.zip`, enable assembly (top side), then upload
-`fab/jlc-bom.csv` and `fab/jlc-cpl.csv`. In JLC's placement preview, check the
-parts sit on their pads.
+Upload `fab/c128dcr-sram-gerbers.zip`, enable **4-layer PCB** and assembly
+(**top side**), then upload `fab/jlc-bom.csv` and `fab/jlc-cpl.csv`. In JLC's
+3D PCBA placement preview, verify every part sits centered on its pads
+(especially `J1` `PH-2AWT` pointing right off the right edge, `U1`, and all ICs) and check that `LED1–LED3`
+cathode marks point left (`-x`, pin 1).
 
 ## Installation
 
-1. Remove U38–U41 and fit machined 18-pin sockets at U38 and U41.
-2. Solder U1 (pin 1 at its silkscreen dot; JLC assembles the rest), J1 if
-   wanted, and the plug pins. Check for shorts between +5 V and GND.
+1. Remove U38–U41 and fit **dual-wipe 18-pin sockets** at U38 and U41.
+2. Solder the full 18-pin `P1` and `P4` machined strips (using the motherboard
+   sockets as a soldering jig keeps them dead straight). Check for shorts
+   between +5 V and GND.
 3. Plug in with the square pads / silk notches matching the original chips
    (pin 1 bottom-right, toward the front of the machine). The SRAM side faces up.
 4. Stock machine: leave J1 open. With the MMU riser: connect its J1 to this
@@ -207,7 +219,9 @@ removes `fab/` and also exits non-zero). See `../../AGENTS.md`.
 
 * C128DCR schematic (sheet 4: U38–U41 wiring):
   [zimmers.net c128 schematics](http://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c128/)
-* IS61C5128AS-25QLI datasheet (pin 1 = A17, pin 30 = A18; VIH 2.2 V min):
+* CY62148ELL-55SXIT datasheet (pin 1 = A17, pin 30 = A18; VIH 2.2 V min, tPWE 45 ns):
+  [Infineon](https://www.infineon.com/)
+* IS61C5128AS-25QLI datasheet (pin-for-pin 25 ns fallback):
   [ISSI](https://www.issi.com/)
 * SN74LVC1G17 datasheet (Schmitt thresholds): [TI](https://www.ti.com/product/SN74LVC1G17)
 * Commodore 128 Programmer's Reference Guide, chapter 16 (8502 timing, MMU pins)

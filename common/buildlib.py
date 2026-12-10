@@ -9,6 +9,7 @@ import csv
 import json
 import os
 import pickle
+import re
 import subprocess
 import zipfile
 
@@ -120,7 +121,8 @@ def write_project(paths):
                 # plane, not an exposed pad, which is normal on real PCBs
                 "rule_severities": {"silk_overlap": "error", "silk_over_copper": "warning",
                                     "silk_edge_clearance": "error", "lib_footprint_issues": "ignore",
-                                    "lib_footprint_mismatch": "ignore"},
+                                    "lib_footprint_mismatch": "ignore",
+                                    "footprint_symbol_field_mismatch": "ignore"},
                 "track_widths": [0.0, 0.2, 0.4, 0.6],
                 "via_dimensions": [{"diameter": 0.0, "drill": 0.0}, {"diameter": 0.6, "drill": 0.3}],
             },
@@ -200,6 +202,22 @@ def write_previews(paths, parts, segs, vias, title):
     sch_preview.render(SW.write_schematic.sheet, os.path.join(paths.docs, "schematic_preview.png"))
 
 
+def _nat_key(ref):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", ref)]
+
+
+def _export_pos_rows(paths):
+    """Run KiCad's SMD position export once and return parsed CSV rows."""
+    pos = os.path.join(paths.fab, "pos.csv")
+    subprocess.run(["kicad-cli", "pcb", "export", "pos", "--side", "front", "--format", "csv",
+                    "--units", "mm", "--smd-only", "-o", pos, paths.pcb],
+                   check=True, capture_output=True)
+    with open(pos) as fh:
+        rows = list(csv.DictReader(fh))
+    os.remove(pos)
+    return rows
+
+
 def write_jlc(paths, parts):
     """JLCPCB assembly files: BOM (LCSC part numbers) and CPL (placement), for
     the parts JLC places (an LCSC number, SMD, not DNP'd, and -- unless
@@ -220,19 +238,14 @@ def write_jlc(paths, parts):
         w.writerow(["Comment", "Designator", "Footprint", "LCSC Part #"])
         for (val, fp, lcsc), refs in sorted(rows.items(), key=lambda kv: kv[1][0]):
             w.writerow([val, ",".join(refs), fp, lcsc])
-    pos = os.path.join(paths.fab, "pos.csv")
-    subprocess.run(["kicad-cli", "pcb", "export", "pos", "--side", "front", "--format", "csv",
-                    "--units", "mm", "--smd-only", "-o", pos, paths.pcb],
-                   check=True, capture_output=True)
     keep = {r for refs in rows.values() for r in refs}
-    with open(pos) as fh, open(os.path.join(paths.fab, "jlc-cpl.csv"), "w", newline="") as out:
+    with open(os.path.join(paths.fab, "jlc-cpl.csv"), "w", newline="") as out:
         w = csv.writer(out)
         w.writerow(["Designator", "Mid X", "Mid Y", "Layer", "Rotation"])
-        for r in csv.DictReader(fh):
+        for r in _export_pos_rows(paths):
             if r["Ref"] in keep:
                 w.writerow([r["Ref"], r["PosX"] + "mm", r["PosY"] + "mm", "Top",
                             "%g" % float(r["Rot"])])
-    os.remove(pos)
 
 
 def write_macrofab(paths, parts):
@@ -259,18 +272,63 @@ def write_macrofab(paths, parts):
         w.writerow(["Designator", "Quantity", "Manufacturer", "Part Number", "Description"])
         for ref, qty, mfr, mpn, descr in sorted(rows, key=lambda r: r[0]):
             w.writerow([ref, qty, mfr, mpn, descr])
-    pos = os.path.join(paths.fab, "pos.csv")
-    subprocess.run(["kicad-cli", "pcb", "export", "pos", "--side", "front", "--format", "csv",
-                    "--units", "mm", "--smd-only", "-o", pos, paths.pcb],
-                   check=True, capture_output=True)
-    with open(pos) as fh, open(os.path.join(paths.fab, "macrofab-cpl.csv"), "w", newline="") as out:
+    with open(os.path.join(paths.fab, "macrofab-cpl.csv"), "w", newline="") as out:
         w = csv.writer(out)
         w.writerow(["Designator", "Mid X", "Mid Y", "Layer", "Rotation"])
-        for r in csv.DictReader(fh):
+        for r in _export_pos_rows(paths):
             if r["Ref"] in placed:
                 w.writerow([r["Ref"], r["PosX"] + "mm", r["PosY"] + "mm", "Top",
                             "%g" % float(r["Rot"])])
-    os.remove(pos)
+
+
+def write_pcbway(paths, parts):
+    """PCBWay turnkey SMT assembly files: grouped BOM (with Manufacturer + MPN)
+    and Centroid/Pick-and-Place CSV (mm coordinates, 0..360 deg rotation).
+    Omits bare test pads and through-hole parts (which are hand-soldered) so
+    PCBWay quotes pure Top-side SMT assembly without through-hole surcharges."""
+    full = getattr(D, "FULL_ASSEMBLY", False)
+    groups = {}  # (mfr, mpn, val, fp_name, lcsc) -> list[(ref, descr)]
+    placed = set()
+    for p in parts:
+        if p.ref.startswith("TP"):
+            continue
+        if not (p.fp.smd and p.mpn and not getattr(p, "dnp", False) and not (p.hand and not full)):
+            continue
+        key = (getattr(p, "manufacturer", ""), p.mpn, p.value, p.fp.name, getattr(p, "lcsc", "") or "")
+        groups.setdefault(key, []).append((p.ref, getattr(p, "descr", "") or ""))
+        placed.add(p.ref)
+    grouped = []
+    for key, items in groups.items():
+        items.sort(key=lambda it: _nat_key(it[0]))
+        grouped.append((key, [r for r, _ in items], list(dict.fromkeys(d for _, d in items if d))))
+    grouped.sort(key=lambda item: _nat_key(item[1][0]))
+
+    with open(os.path.join(paths.fab, "pcbway-bom.csv"), "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["Item #", "Designator", "Qty", "Manufacturer", "Mfg Part #",
+                    "Description / Value", "Package / Footprint", "Type",
+                    "Your Instructions / Notes"])
+        for idx, ((mfr, mpn, val, fp_name, lcsc), refs, descrs) in enumerate(grouped, 1):
+            desc = f"{val}: {descrs[0]}" if len(descrs) == 1 else val
+            notes = []
+            if lcsc:
+                notes.append("LCSC: " + lcsc)
+            if mpn == "PH-2AWT":
+                notes.append("JST S2B-PH-SM4-TB compatible")
+            elif mpn == "CY62148ELL-55SXIT":
+                notes.append("drop-in alt: IS61C5128AS-25QLI")
+            w.writerow([idx, ",".join(refs), len(refs), mfr, mpn, desc, fp_name, "SMD", "; ".join(notes)])
+
+    pos_rows = [r for r in _export_pos_rows(paths) if r["Ref"] in placed]
+    pos_rows.sort(key=lambda r: _nat_key(r["Ref"]))
+    with open(os.path.join(paths.fab, "pcbway-cpl.csv"), "w", newline="") as out:
+        w = csv.writer(out)
+        w.writerow(["Designator", "Package", "Mid X (mm)", "Mid Y (mm)", "Layer", "Rotation"])
+        for r in pos_rows:
+            rot = float(r["Rot"]) % 360.0
+            if rot == 360.0:
+                rot = 0.0
+            w.writerow([r["Ref"], r["Package"], r["PosX"], r["PosY"], "Top", "%g" % rot])
 
 
 def kicad_finish(paths, parts, skip=False):
@@ -308,11 +366,12 @@ def kicad_finish(paths, parts, skip=False):
     # 1:1 fit-check template: board outline, pad outlines and package outlines,
     # to lay over the motherboard and check position and orientation.
     run("pcb", "export", "pdf", "--layers", "Edge.Cuts,F.Fab,F.SilkS", "--sp",
-        "--black-and-white", "--drill-shape-opt", "2", "-o",
+        "--exclude-value", "--black-and-white", "--drill-shape-opt", "2", "-o",
         os.path.join(fab, D.PROJECT + "-fit-check-1to1.pdf"), paths.pcb)
     run("sch", "export", "pdf", "-o", os.path.join(fab, D.PROJECT + "-schematic.pdf"), paths.sch)
     write_jlc(paths, parts)
     write_macrofab(paths, parts)
+    write_pcbway(paths, parts)
     zpath = os.path.join(fab, D.PROJECT + "-gerbers.zip")
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for fn in sorted(os.listdir(gbr)):

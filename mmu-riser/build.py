@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the C128DCR MMU riser: route, check, write KiCad files and outputs.
+"""Build the C128/C128D/C128DCR MMU riser: route, check, write KiCad files and outputs.
 
     python3 build.py            # route + write everything
     python3 build.py --reuse    # reuse cached routing (route_cache.pkl)
@@ -8,16 +8,17 @@
 
 Outputs go to kicad/ (KiCad project), docs/ (previews, BOM) and, if KiCad is
 installed, fab/ (Gerbers, drill, JLC files, schematic PDF, ERC/DRC reports).
-Shared code lives in ../../common.
+Shared code lives in ../common.
 """
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
+ROOT = os.path.dirname(HERE)
 sys.path[:0] = [HERE, os.path.join(ROOT, "common")]
 
 import buildlib as BL  # noqa: E402
+import check_logic  # noqa: E402
 import design as D  # noqa: E402
 import sch_content  # noqa: E402
 import sch_writer as SW  # noqa: E402
@@ -29,16 +30,18 @@ SW.use(sch_content)
 
 
 def bom_note(refs, fp, hand, dnp=False):
-    if fp.startswith("DIP48_Plug"):
-        return "machined round-pin male strips 2.54mm, 2x 24 pins (solder these first)"
-    if fp.startswith("DIP20_Socket"):
-        return "ATF16V8B in a 20-pin 300mil DIP socket; program with gal/riser.jed first"
-    if fp.startswith("DIP48_Socket"):
-        return "48-pin 600mil DIP socket (machined or open-frame; centre must clear P1's pins)"
     if refs[0] in ("U1", "U2"):
-        return "MOS 8722 MMU: U1 = the computer's own, U2 = a second one"
-    if hand and fp.startswith(("TSSOP", "SOIC", "SOT")):
-        return "hand-solder (not in JLC assembly files)"
+        return ("MOS 8722 MMU: U1 = the computer's own, U2 = a second one (match silicon rev); "
+                "each mounts in 2x 24-pin single-row 2.54mm machined female strips "
+                "(Mill-Max 310-13-124-41-001000 / 315-43-124-41-001000, or snap LCSC C9811)")
+    if fp.startswith("DIP48_Plug"):
+        return ("machined round-pin male strips 2.54mm, 2x 24 pins (solder from TOP first using "
+                "a spare DIP-48 socket as a jig); dual-wipe DIP-48 socket on motherboard recommended if removable")
+    if fp.startswith("DIP48_Socket"):
+        return ("2x 24-pin single-row 2.54mm machined female strips per MMU (4 strips total: "
+                "Mill-Max 310-13-124-41-001000 / 315-43-124-41-001000, or snap LCSC C9811)")
+    if fp.startswith("JST_PH") or (hand and fp.startswith(("TSSOP", "SOIC", "SOT"))):
+        return "JLC-assembled (extended-part fee)"
     return ""
 
 
@@ -47,42 +50,38 @@ def main():
     paths = BL.Paths(HERE)
     parts, nets = D.get_design()
     parts_ok = BL.check_parts(parts, offline="--offline" in sys.argv)
+    logic_bad = check_logic.check()
+    print("Discrete logic check:", "OK (512 input combinations)" if not logic_bad else "%d MISMATCHES" % len(logic_bad))
     gal_bad = check_gal.check()
-    print("GAL check:", "OK (512 input combinations)" if not gal_bad else "%d MISMATCHES" % len(gal_bad))
+    print("GAL reference check:", "OK (512 input combinations)" if not gal_bad else "%d MISMATCHES" % len(gal_bad))
     r, left = BL.route(paths, parts, nets, reuse)
     segs, vias = r.items()
     ok = BL.check(parts, segs, vias, left)
 
     F, B = "F.SilkS", "B.SilkS"
-    mid_y = D.PIN1_Y - 11.5 * 2.54           # centre of the DIP-48 rows
+    mid_y = D.PIN1_Y - 11.5 * 2.54
     texts = [
-        # top: which MMU goes where, in the clear gaps between pin columns
         ("U1: 8722 from U7 (stock)", (D.PLUG_X - D.ROW48 + D.MMU1_X) / 2, mid_y, 1.0, F, "", 90),
         ("U2: second 8722", (D.PLUG_X + D.MMU2_X) / 2, mid_y, 1.0, F, "", 90),
-        ("BANK_HI", 4.2, 65.0, 0.8, F, ""),
-        ("ATF16V8B: gal/riser.jed", D.GAL_X + 4.5 * 2.54, D.GAL_Y - 3.81, 0.8, F, ""),
+        ("PWR", 38.3, 69.8, 0.8, F, "", 90),
     ]
-    # bottom legend, mirrored so it reads correctly from below
-    legend = ["C128DCR MMU riser v1.0",
+    legend = ["C128 MMU riser v1.1",
               "https://github.com/dcgibbons/c128-memory",
               "U1: 8722 from U7   U2: second 8722",
-              "U3: ATF16V8B, program gal/riser.jed",
-              "J1: BANK_HI to SRAM module J1",
-              "Fit P1 pins first, then the sockets"]
-    # runs along the clear gap between P1's and U2's pins-1-24 columns, below the logo
+              "U3-U6: discrete 74AHCT/ACT remap",
+              "J1: BANK_HI to SRAM module (PH-2AWT)",
+              "Solder P1 TOP, then U2, then U1"]
     gap_x = (D.PLUG_X + D.MMU2_X) / 2
-    texts += [(line, gap_x - 3.75 + k * 1.5, 12.0, 0.8, B, "left mirror", 90)
+    texts += [(line, gap_x - 3.75 + k * 1.5, 13.5, 0.8, B, "left mirror", 90)
               for k, line in enumerate(legend)]
-    # Bottom-side OSHW logo in the clear gap between P1's pins 1-24 column and
-    # U2's pins 1-24 column, near the top edge; mirrored to read from below.
     blogo = oshw_logo(6.0, "oshw_logo2")
     ys = [y for _, _, (pts, _) in blogo.graphics for _, y in pts]
     bx, by = (D.PLUG_X + D.MMU2_X) / 2, 3.0 - min(ys)
     polys = [(B, [(bx - x, by + y) for x, y in pts]) for _, _, (pts, _) in blogo.graphics]
     BL.write_kicad(paths, parts, segs, vias, texts, polys=polys)
     BL.write_bom(paths, parts, bom_note)
-    BL.write_previews(paths, parts, segs, vias, "C128DCR MMU riser - top (red) + bottom (blue)")
-    ok = BL.kicad_finish(paths, parts, skip="--no-kicad" in sys.argv) and ok and parts_ok and not gal_bad
+    BL.write_previews(paths, parts, segs, vias, "C128 MMU riser v1.1 - top (red) + bottom (blue)")
+    ok = BL.kicad_finish(paths, parts, skip="--no-kicad" in sys.argv) and ok and parts_ok and not logic_bad and not gal_bad
     return 0 if ok else 1
 
 

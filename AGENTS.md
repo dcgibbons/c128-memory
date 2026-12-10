@@ -8,13 +8,12 @@ C128DCR), generated entirely from Python. See `README.md` for the boards and
 
 - `common/`: shared generator: footprints, router, DRC, KiCad writers,
   `buildlib.py` (build steps), `partcheck.py` (catalog check).
-- `c128dcr/sram/`, `c128dcr/mmu-riser/`: complete C128DCR boards (4x 4464 DRAM
-  replacement and U7 MMU riser). Each board folder contains `design.py`
+- `mmu-riser/`: shared C128 / C128D / C128DCR dual-8722 U7 MMU riser.
+- `c128dcr/sram/`: complete C128DCR SRAM board (4x 4464 DRAM replacement).
+- `c128/sram/`: C128 flat / plastic C128D SRAM board (16x 4164 DRAM
+  replacement, `U38–U53`). Each board folder contains `design.py`
   (parts, placement, netlist), `sch_content.py` (schematic symbols, layout,
   notes), `build.py` (silkscreen, rails, BOM notes) and a README.
-- `c128/sram/`, `c128/mmu-riser/`: C128 flat / C128D boards (16x 4164 DRAM
-  replacement and low-profile U7 MMU riser). In development / planned;
-  currently contain initial design constraints and target specifications.
 - `tools/memtest/`: 32 KB `U36` Internal Function ROM qualification and
   March-C- burn-in suite (`build.py`, `asm6502.py`, `test_memtest.py`; binary
   output in git-ignored `tools/memtest/fab/`).
@@ -25,7 +24,7 @@ C128DCR), generated entirely from Python. See `README.md` for the boards and
 ## Build and verify
 
 ```
-cd c128dcr/sram  # or cd c128dcr/mmu-riser
+cd c128dcr/sram  # or cd c128/sram or cd mmu-riser
 python3 build.py            # full route (minutes), then everything below
 python3 build.py --reuse    # reuse route_cache.pkl (silkscreen/text-only changes)
 python3 build.py --offline  # skip the catalog part check (explicitly)
@@ -39,9 +38,10 @@ Each build runs, and must pass, all of:
 3. **KiCad ERC/DRC** (with schematic parity and silkscreen checks): clean.
    Needs KiCad 9 (`pcbnew` python module + `kicad-cli`); a build without it
    is never reported as passing.
-4. **GAL check** (riser): `c128dcr/mmu-riser/gal/check_gal.py` simulates
-   `riser.jed`'s fuse map against the intended remap for all 512 inputs.
-   After editing `riser.pld`, re-assemble with GALasm
+4. **Logic & GAL check** (riser): `mmu-riser/check_logic.py` and reference
+   `mmu-riser/gal/check_gal.py` simulate the discrete remap and `riser.jed`'s
+   fuse map against the intended remap for all 512 inputs. After editing
+   `gal/riser.pld`, re-assemble with GALasm
    (https://github.com/daveho/GALasm) and update `intended()` to match.
 
 Regression tests for the shared code: `python3 common/test_drc.py`.
